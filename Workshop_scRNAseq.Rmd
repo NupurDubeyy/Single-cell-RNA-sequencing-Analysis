@@ -1,0 +1,148 @@
+---
+title: "Workshop_scRNAseq"
+author: "Nupur"
+date: "2025-10-22"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE)
+```
+
+# Pre-requisites:
+
+-   Install necessary packages
+
+-   Load the libraries
+
+```{r}
+# Loading the libraries:
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+```
+
+# Load the data and create Seurat object
+
+```{r}
+# First, set the working directory to where you have the h5 file downloaded from GEO
+setwd(dir = "/home/nupur/Documents/Workshops/") # select the path for your file here
+
+# Load the data: read in the expression matrix from the 10x-formatted h5 file
+data <- Read10X_h5(filename = "GSM3169075_filtered_gene_bc_matrices_h5.h5")
+
+# Create the Seurat Object using the loaded data
+pbmc <- CreateSeuratObject(counts = data, project = "PBMC_GSE115189", min.cells = 3, min.features = 200)
+
+# View the basic summary
+View(pbmc)
+```
+
+# Quality Control (QC)
+
+```{r}
+# Add metadata to the Object: percentage of mitochondrial genes
+pbmc[["percent.mt"]] <- PercentageFeatureSet(pbmc, pattern = "^MT-")
+
+# Visualise the QC metrics
+VlnPlot(pbmc, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), ncol = 3)
+```
+
+```{r}
+# Filter low quality cells: keep cells with 200-2500 detected gene and <5% mitochondrial reads
+pbmc <- subset(pbmc, subset = nFeature_RNA > 200 & nFeature_RNA < 2500 & percent.mt < 5)
+
+#Generate feature scatter plots - check if filtering worked
+FeatureScatter(pbmc, "nFeature_RNA", "percent.mt")
+```
+
+# Normalize the data
+
+```{r}
+pbmc <- NormalizeData(pbmc, normalization.method = "LogNormalize", scale.factor = 10000)
+```
+
+# Identify Highly Variable Genes (HVGs)
+
+```{r}
+pbmc <- FindVariableFeatures(pbmc, selection.method = "vst", nfeatures = 2000)
+
+# Plot the HVGs (with labels)
+top10 <- head(VariableFeatures(pbmc), 10) # Get the top10 variable features
+plot1 <- VariableFeaturePlot(pbmc) # View/Plot the top10 variable features
+plot2 <- LabelPoints(plot = plot1, points = top10, repel = TRUE) # Plot with labels
+plot2
+```
+
+# Scale Data and Run PCA
+
+```{r}
+# Scale the data to adjust expression of all genes
+all.genes <- rownames(pbmc) #get all gene names
+pbmc <- ScaleData(pbmc, features = all.genes)
+
+# Run Principle Component Analysis
+pbmc <- RunPCA(pbmc, features = VariableFeatures(object = pbmc))
+
+# Examine and Visualize PCA results:
+# print the first 5 Principle Components with the top 5 genes:
+print(pbmc[["pca"]], dims = 1:5, nfeatures = 5)
+```
+
+```{r}
+# Determine the dimensionality of the data using an Elbow plot - to identify PCs for the data
+ElbowPlot(pbmc)
+```
+
+# Clustering
+
+```{r}
+# Find Neighbours and Clusters
+pbmc <- FindNeighbors(pbmc, dims = 1:10) # dimensions selected based on the elbow plot
+pbmc <- FindClusters(pbmc, resolution = 0.5) # medium granularity of clusters
+```
+
+```{r}
+# Checking the cluster assignments 
+head(Idents(pbmc), 10)
+
+# number of cells in each cluster
+table(Idents(pbmc))
+```
+
+# UMAP Visualisation
+
+```{r}
+pbmc <- RunUMAP(pbmc, dims = 1:10)
+DimPlot(pbmc, reduction = "umap", label = TRUE)
+```
+
+# Finding Marker genes for Each Cluster
+
+```{r}
+# Find markers that define each cluster
+markers <- FindAllMarkers(pbmc, only.pos = TRUE, min.pct = 0.25, logfc.threshold = 0.25)
+
+# Top Markers per cluster
+top_markers <- markers %>% group_by(cluster) %>% top_n(n = 1, wt = avg_log2FC)
+top_markers
+```
+
+```{r}
+# Heat map of the top markers
+DoHeatmap(pbmc, features = top_markers$gene)
+```
+
+# Annotation for Cell Types (Manual Mapping)
+
+```{r}
+# Assign identities manually based on known markers
+new.cluster.ids <- c("Naive CD4 T", "Memory CD4 T", "CD14+ Monocytes", "B cells", "CD8 T", "FCGR3A+ Monocytes", "NK cells", "DCs", "Platelets")
+
+names(new.cluster.ids) <- levels(pbmc)
+pbmc <- RenameIdents(pbmc, new.cluster.ids)
+
+# Plot the clusters with new labels
+DimPlot(pbmc, reduction = "umap", label = TRUE, pt.size = 0.5) 
+```
